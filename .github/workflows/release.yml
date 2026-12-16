@@ -139,6 +139,11 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
       - uses: android-actions/setup-android@v3
+        with:
+          # The action's default package list includes the legacy "tools" package,
+          # which Google removed from the SDK repository; sdkmanager now exits 1 on
+          # it. The runner image already has platforms and build-tools.
+          packages: platform-tools
       # A release build is only installable once it is signed, so it is built
       # only when the signing keystore is configured. Without the keystore the
       # job builds the debug variant, which the build signs with a throwaway
