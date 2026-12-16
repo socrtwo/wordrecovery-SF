@@ -139,8 +139,15 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
       - uses: android-actions/setup-android@v3
+      # A release build is only installable once it is signed, so it is built
+      # only when the signing keystore is configured. Without the keystore the
+      # job builds the debug variant, which the build signs with a throwaway
+      # debug key. (This job used to publish app-release-unsigned.apk, which
+      # Android refuses to install.)
       - name: Capacitor sync + build
         working-directory: mobile
+        env:
+          HAVE_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
         run: |
           set -e
           npm install --no-audit --no-fund
@@ -148,13 +155,27 @@ jobs:
           npx cap sync android
           cd android
           chmod +x gradlew
-          ./gradlew assembleRelease || ./gradlew assembleDebug
+          if [ "$HAVE_KEYSTORE" = "true" ] && ./gradlew assembleRelease; then
+            echo "APK_VARIANT=release" >> "$GITHUB_ENV"
+          else
+            if [ "$HAVE_KEYSTORE" = "true" ]; then
+              echo "::warning::assembleRelease failed; shipping the debug variant, signed with the release key."
+            fi
+            ./gradlew assembleDebug
+            echo "APK_VARIANT=debug" >> "$GITHUB_ENV"
+          fi
           find app/build/outputs -name '*.apk' -type f
-      - name: Stage APK
+      - name: Sign and stage APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -e
-          mkdir -p _out
-          find mobile/android/app/build/outputs -name '*.apk' -type f -exec cp {} _out/ \;
+          apk="$(find "mobile/android/app/build/outputs/apk/$APK_VARIANT" -name '*.apk' -type f | head -n 1)"
+          name="$(basename "$apk" | sed 's/-unsigned//')"
+          bash .github/scripts/sign-android-apk.sh "$apk" "_out/$name"
           ls -la _out/
       - uses: softprops/action-gh-release@v2
         with:
